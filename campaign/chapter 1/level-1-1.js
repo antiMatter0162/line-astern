@@ -2,7 +2,7 @@ window.CHAPTER_1_LEVELS = [
   {
     id: "1-1",
     name: "Open Water Skirmish",
-    description: "The enemy cruiser Astoria has been caught out of position. Sink Astoria to win.",
+    description: "The enemy cruiser Agano has been caught out of position. Sink Agano to win.",
 
     ships: [
       {
@@ -23,9 +23,9 @@ window.CHAPTER_1_LEVELS = [
       },
       {
         id: "enemy-cruiser-1",
-        name: "Astoria",
+        name: "Agano",
         team: "enemy",
-        shipType: "new-orleans",
+        shipType: "agano",
         position: { x: 7400, y: 9000 },
         headingDegrees: 135,
         ai: {

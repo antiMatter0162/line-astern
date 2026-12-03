@@ -300,6 +300,8 @@ let startScreenActive = true;
 let startScreenMenu = null;
 let checkLevelVictory = null;
 let levelWon = false;
+const VICTORY_DELAY_SECONDS = 5;
+let victoryDelayRemaining = null;
 
 function spawnLevelShips(scene, level) {
   const usedNames = new Set();
@@ -376,6 +378,7 @@ function loadLevel(scene, levelId) {
   ships = spawnLevelShips(scene, level);
   checkLevelVictory = window.createWinConditionEvaluator(level, ships);
   levelWon = false;
+  victoryDelayRemaining = null;
   scene.cameras.main.centerOn(MAP_WIDTH / 2, MAP_HEIGHT / 2);
 }
 
@@ -729,8 +732,15 @@ function create() {
   );
   this.anims.pauseAll();
   this.time.paused = true;
+  this.input.keyboard.on("keydown-P", (event) => {
+    if (startScreenActive && !event.repeat) startScreenMenu.togglePreviewArcs();
+  });
   this.input.keyboard.on("keydown-ESC", () => {
-    if (startScreenActive || levelWon) return;
+    if (startScreenActive) {
+      startScreenMenu.back();
+      return;
+    }
+    if (levelWon) return;
     togglePause();
   });
   this.input.keyboard.on("keydown-TAB", (event) => {
@@ -1098,8 +1108,15 @@ function update(time, delta) {
   updateTacticalSymbols(this.cameras.main);
   updateShells(dt);
   if (!levelWon && checkLevelVictory?.()) {
-    levelWon = true;
-    this.events.emit("level-won", CURRENT_LEVEL.id);
+    if (victoryDelayRemaining === null) {
+      victoryDelayRemaining = VICTORY_DELAY_SECONDS;
+    } else {
+      victoryDelayRemaining -= dt;
+    }
+    if (victoryDelayRemaining <= 0) {
+      levelWon = true;
+      this.events.emit("level-won", CURRENT_LEVEL.id);
+    }
   }
   updateAttachedHitExplosions();
   updateWakes(dt);
@@ -1247,7 +1264,7 @@ function createShip(scene, x, y, typeId, team = TEAMS.PLAYER, initialRotation = 
 
 // Builds each ship's turret sprites, anchored per stats.turretMounts.
 // Each turret tracks its own local offset and a fixed base rotation
-function createTurrets(scene, shipX, shipY, stats) {
+function createTurrets(scene, shipX, shipY, stats, layer = worldContainer) {
   return stats.turretMounts.map((mount) => {
     const textureKey = mount.type === "A" ? stats.textures.turretA : stats.textures.turretB;
     const sprite = scene.add.sprite(shipX, shipY, textureKey)
@@ -1255,7 +1272,7 @@ function createTurrets(scene, shipX, shipY, stats) {
       .setOrigin(0.5, 0.33)   // (0,0)=top-left, (0.5,0.5)=canvas center, (1,1)=bottom-right
       .setDepth(TURRET_DEPTH[mount.type])
       .setRotation(mount.baseRotation);
-    worldContainer.add(sprite);
+    layer?.add(sprite);
     return {
       sprite,
       dx: mount.dx,
@@ -1334,6 +1351,7 @@ function updateTurrets(ship, dt) {
   const cos = Math.cos(ship.sprite.rotation);
   const sin = Math.sin(ship.sprite.rotation);
   const maxTraverse = ship.stats.turretTraverse * dt;
+  const { turretForwardAngle } = ship.stats;
 
   ship.turrets.forEach((turret) => {
     const worldOffsetX = turret.dx * cos - turret.dy * sin;
@@ -1358,7 +1376,7 @@ function updateTurrets(ship, dt) {
 
       const rawAngleToTarget = Phaser.Math.Angle.Between(
         turret.sprite.x, turret.sprite.y, aimPoint.x, aimPoint.y
-      ) - Math.PI / 2;
+      ) - turretForwardAngle;
       const localAngle = Phaser.Math.Angle.Wrap(rawAngleToTarget - reference);
       withinArc = Math.abs(localAngle) <= halfArc;
 
@@ -1367,7 +1385,7 @@ function updateTurrets(ship, dt) {
       } else {
         const shipAngleToTarget = Phaser.Math.Angle.Between(
           ship.sprite.x, ship.sprite.y, aimPoint.x, aimPoint.y
-        ) - Math.PI / 2;
+        ) - turretForwardAngle;
         const groupLocalAngle = Phaser.Math.Angle.Wrap(shipAngleToTarget - reference);
         targetLocal = groupLocalAngle >= 0 ? halfArc : -halfArc;
       }
@@ -2225,6 +2243,7 @@ function computeAvoidanceSteering(ship) {
   // React earlier the faster you're going — gives the turn rate time to work
   const reactionTime = 2.5; // seconds of buffer
   const lookahead = ship.collisionRadius * 3 + ship.speed * reactionTime;
+  const isFormationLeader = formationSystem.getMembership(ship)?.formation.leader === ship;
 
   ships.forEach((other) => {
     if (other === ship) return;
@@ -2235,7 +2254,7 @@ function computeAvoidanceSteering(ship) {
     const dist = Math.sqrt(dx * dx + dy * dy);
     // Planned station spacing must not trigger the long-range fleet avoidance
     // that otherwise continually pushes formation members out of position.
-    const clearance = formationSystem.areStationMates(ship, other) ? 24 : lookahead;
+    const clearance = !isFormationLeader && formationSystem.areStationMates(ship, other) ? 24 : lookahead;
     const safeDist = ship.collisionRadius + other.collisionRadius + clearance;
 
     if (dist <= 0 || dist >= safeDist) return;
@@ -2872,10 +2891,8 @@ function advanceToNextWaypoint(ship) {
   ship.target = ship.waypoints.shift() || null;
 }
 
-function getTurnRadius(ship, direction = 1) {
-  if (ship.speed <= 0) return 0;
-  const turnRate = formationSystem.getTurnRateLimit(ship, direction);
-  return ship.speed / Math.max(turnRate, ship.turnRate * 0.05);
+function getTurnRadius(ship) {
+  return ship.speed <= 0 ? 0 : ship.speed / ship.turnRate;
 }
 
 function isCloseWaypointBehindShip(ship, distance) {
@@ -2886,9 +2903,8 @@ function isCloseWaypointBehindShip(ship, distance) {
   );
   const currentHeading = ship.sprite.rotation - Math.PI / 2;
   const headingDelta = Phaser.Math.Angle.Wrap(targetHeading - currentHeading);
-  const turnRadius = getTurnRadius(ship, Math.sign(headingDelta));
+  const turnRadius = getTurnRadius(ship);
   // A passed point inside the turn-clearance area is no longer a useful target.
-  // Use the same radius as steering, including formation turn restrictions.
   return distance <= Math.max(120, turnRadius * 1.1)
     && Math.abs(headingDelta) >= Phaser.Math.DegToRad(120);
 }
@@ -2916,10 +2932,8 @@ function updateShipRudder(ship, angleDelta, dt) {
     && Math.abs(rotationChange) > Math.abs(angleDelta)) {
     rotationChange = angleDelta;
   }
-  const limitedRotation = formationSystem.limitRotationChange(ship, rotationChange, dt);
-  if (limitedRotation !== rotationChange && dt > 0) ship.rudder = limitedRotation / (ship.turnRate * dt);
-  ship.angularVelocity = dt > 0 ? limitedRotation / dt : 0;
-  ship.sprite.rotation += limitedRotation;
+  ship.angularVelocity = dt > 0 ? rotationChange / dt : 0;
+  ship.sprite.rotation += rotationChange;
 }
 
 function calculateMinimumTurnWindow(ship) {
@@ -2940,7 +2954,7 @@ function calculateMinimumTurnWindow(ship) {
   );
   const cornerDelta = Phaser.Math.Angle.Wrap(outgoingAngle - incomingAngle);
   const cornerAngle = Math.abs(cornerDelta);
-  const turnRadius = getTurnRadius(ship, Math.sign(cornerDelta));
+  const turnRadius = getTurnRadius(ship);
 
   if (turnRadius <= 0 || cornerAngle <= 0.01) return 0;
 
@@ -2982,7 +2996,7 @@ function getSteeringTarget(ship) {
   const distance = Phaser.Math.Distance.Between(sprite.x, sprite.y, target.x, target.y);
   const desiredAngle = Phaser.Math.Angle.Between(sprite.x, sprite.y, target.x, target.y) + Math.PI / 2;
   const angleDelta = Phaser.Math.Angle.Wrap(desiredAngle - sprite.rotation);
-  const clearanceDistance = Math.max(getTurnRadius(ship, Math.sign(angleDelta)) * 1.1, 120);
+  const clearanceDistance = Math.max(getTurnRadius(ship) * 1.1, 120);
 
   if (ship.speed > 0 && distance < clearanceDistance && Math.abs(angleDelta) > Math.PI * 0.56) {
     const forwardAngle = sprite.rotation - Math.PI / 2;
@@ -3620,9 +3634,9 @@ function steerFormationFollower(ship, order, avoidance, dt) {
     Math.cos(heading) + avoidance.x * 1.5) + Math.PI / 2;
   updateShipRudder(ship, Phaser.Math.Angle.Wrap(desiredAngle - ship.sprite.rotation), dt);
   const headingError = Phaser.Math.Angle.Wrap(desiredAngle - ship.sprite.rotation);
-  // A returning ship must turn its bow onto the approach before accelerating.
-  // Braking while facing away avoids racing out of station during the turn.
-  const desiredSpeed = order.speed * (order.alignBeforeMoving ? Math.max(0, Math.cos(headingError)) : 1);
+  // Follow the component of station velocity that the hull can reach at its
+  // current heading. This also lets the ship turn onto a slot behind it.
+  const desiredSpeed = order.speed * Math.max(0, Math.cos(headingError));
   if (ship.speed < desiredSpeed) {
     ship.speed = Math.min(desiredSpeed, ship.speed + ship.acceleration * dt);
   } else {
@@ -3636,7 +3650,6 @@ function calculateFormationMovementPreview(ship) {
   const leader = member.formation.leader;
   const clone = (original) => ({
     ...original,
-    formationSource: original,
     sprite: { x: original.sprite.x, y: original.sprite.y, rotation: original.sprite.rotation },
     target: original.target ? { ...original.target, marker: undefined } : null,
     waypoints: original.waypoints.map(({ x, y }) => ({ x, y })),
@@ -3964,7 +3977,6 @@ function stopSelectedShips() {
 
 function calculatePredictedPath(ship, predictionStep = 1 / 12) {
   const state = {
-    formationSource: ship,
     sprite: { x: ship.sprite.x, y: ship.sprite.y, rotation: ship.sprite.rotation },
     target: ship.target ? { ...ship.target } : null,
     waypoints: ship.waypoints.map((waypoint) => ({ x: waypoint.x, y: waypoint.y })),
@@ -4115,7 +4127,7 @@ function drawFiringArcDebug(scene) {
 
     ship.turrets.forEach((turret) => {
       const rotationReference = ship.sprite.rotation + turret.rotationOffset;
-      const firingCenterAngle = rotationReference + Math.PI / 2;
+      const firingCenterAngle = rotationReference + ship.stats.turretForwardAngle;
       const halfArc = (turret.arc === "back" ? ship.stats.backFiringArc : ship.stats.frontFiringArc) / 2;
       const color = turret.arc === "back" ? 0x00aaff : 0xffaa00;
 

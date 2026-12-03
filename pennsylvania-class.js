@@ -35,7 +35,8 @@ registerShipType({
   maxHealth: 62000,
   shellAlpha: 2800,
 
-  maxSpeed: 45,
+  maxSpeed: 40,
+  topSpeedKnots: 21,
   acceleration: 54,
   deceleration: 49,
   turnRate: Phaser.Math.DegToRad(10),
@@ -54,8 +55,9 @@ registerShipType({
   frontFiringArc: Phaser.Math.DegToRad(260),
   backFiringArc: Phaser.Math.DegToRad(235),
 
-  minFiringDistance: 150,
-  maxFiringDistance: 4500,
+  minFiringDistance: 120,
+  maxFiringDistance: 2800,
+  historicalRangeKm: 31.4,
 
   // vertical = across beam line, horizontal = perpendicular to beam line
   dispersionCurve: {

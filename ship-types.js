@@ -59,6 +59,9 @@ const SHIP_TYPE_DEFAULTS = {
   },
   dispersionSigma: 1.6,
 
+  turretForwardAngle: Math.PI / 2,
+  turretNativeSize: 360,
+  barrelCount: 3,
   barrelNativeSpacing: 60,
   barrelNativeMuzzleDy: 164,
 
@@ -109,8 +112,10 @@ function acceleratingWakeAnimKey(stats) {
 
 // Barrel muzzle offsets depend on turretDisplaySize
 function computeBarrelLocalOffsets(stats) {
-  return [-1, 0, 1].map((i) => ({
-    dx: i * stats.barrelNativeSpacing * (stats.turretDisplaySize / 360),
-    dy: stats.barrelNativeMuzzleDy * (stats.turretDisplaySize / 360),
+  const scale = stats.turretDisplaySize / stats.turretNativeSize;
+  const center = (stats.barrelCount - 1) / 2;
+  return Array.from({ length: stats.barrelCount }, (_, index) => ({
+    dx: (index - center) * stats.barrelNativeSpacing * scale,
+    dy: stats.barrelNativeMuzzleDy * scale,
   }));
 }

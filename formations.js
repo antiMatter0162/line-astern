@@ -7,6 +7,7 @@ window.createFormationSystem = function createFormationSystem({ getShips, player
   const STATION_ENTER_DISTANCE = 20;
   const STATION_LEAVE_DISTANCE = 60;
   const STATION_HEADING_TOLERANCE = Math.PI / 36;
+  const FORMATION_CRUISE_FRACTION = 0.95;
 
   function getMembership(ship) {
     return memberships.get(ship) || null;
@@ -181,27 +182,10 @@ window.createFormationSystem = function createFormationSystem({ getShips, player
     if (!membership || membership.formation.leader !== ship) return requestedSpeed;
     const attached = [...membership.formation.slots.keys()]
       .filter((member) => member !== ship && alive(member) && !memberships.get(member).detached);
-    let recovering = false;
-    let greatestError = 0;
-    for (const member of attached) {
-      const slot = getWorldSlot(membership.formation, member);
-      const distance = Math.hypot(slot.x - member.sprite.x, slot.y - member.sprite.y);
-      greatestError = Math.max(greatestError, distance);
-      recovering ||= !memberships.get(member).inStation || distance > STATION_LEAVE_DISTANCE;
-    }
-    // Slow the moving anchor enough for distant ships to gain ground. The
-    // strictly positive floor prevents creation/edit/return commands from
-    // becoming implicit stop orders, even when a slot is a long way away.
-    const recoveryFraction = recovering ? Math.max(0.25, Math.min(0.85, 1 - greatestError / 800)) : 1;
-    let turning = Math.abs(ship.rudder || 0) > 0.01 || Math.abs(ship.angularVelocity || 0) > 0.001;
-    if (ship.target) {
-      const desiredHeading = Math.atan2(ship.target.y - ship.sprite.y, ship.target.x - ship.sprite.x);
-      const delta = desiredHeading - (ship.sprite.rotation - Math.PI / 2);
-      turning ||= Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) > Math.PI / 36;
-    }
-    // Outside stations travel farther during a turn and need speed in reserve.
-    const fraction = Math.min(recoveryFraction, turning ? 0.75 : 1);
-    return Math.min(requestedSpeed, ...attached.map((member) => member.maxSpeed * fraction));
+    if (attached.length === 0) return requestedSpeed;
+    const slowestFollowerSpeed = Math.min(...attached.map((member) => member.maxSpeed));
+    const cruiseCap = Math.min(ship.maxSpeed, slowestFollowerSpeed) * FORMATION_CRUISE_FRACTION;
+    return Math.min(requestedSpeed, cruiseCap);
   }
 
   function getSpeedOrderShips(ship) {
@@ -209,57 +193,6 @@ window.createFormationSystem = function createFormationSystem({ getShips, player
     if (!membership || membership.formation.leader !== ship) return [ship];
     return [...membership.formation.slots.keys()].filter((member) =>
       alive(member) && !memberships.get(member).detached);
-  }
-
-  function limitRotationChange(ship, rotationChange, dt, limitAcceleration = true) {
-    const original = ship.formationSource || ship;
-    const member = memberships.get(original);
-    if (!member || member.formation.leader !== original || dt <= 0 || !rotationChange) return rotationChange;
-    const direction = Math.sign(rotationChange);
-    const heading = ship.sprite.rotation - Math.PI / 2;
-    const vx = Math.cos(heading) * ship.speed;
-    const vy = Math.sin(heading) * ship.speed;
-    let rate = Math.abs(rotationChange) / dt;
-    let angularAcceleration = Infinity;
-    const previousRate = ship.angularVelocity || 0;
-    for (const [follower, slot] of member.formation.slots) {
-      if (follower === original || !alive(follower) || memberships.get(follower).detached) continue;
-      const offset = rotateSlot(slot, ship.sprite.rotation);
-      const a = offset.x * offset.x + offset.y * offset.y;
-      rate = Math.min(rate, follower.turnRate);
-      const insideDistance = direction * slot.right;
-      if (insideDistance > 0 && ship.speed > 0.01) {
-        // Keep the turn center beyond the innermost station. Otherwise an
-        // inside follower's required velocity crosses zero on a new course.
-        rate = Math.min(rate, ship.speed * 0.65 / insideDistance);
-      }
-      if (a < 1) continue;
-      const slotVx = vx - previousRate * offset.y;
-      const slotVy = vy + previousRate * offset.x;
-      const sensitivity = Math.abs(vx * offset.x + vy * offset.y)
-        / Math.max(1, slotVx * slotVx + slotVy * slotVy);
-      angularAcceleration = Math.min(angularAcceleration,
-        follower.turnRate * 0.5 / Math.max(0.1, sensitivity),
-        Math.min(follower.acceleration, follower.deceleration) / Math.sqrt(a));
-      // Solve |leader velocity + angular velocity x offset| <= follower max speed.
-      // This limits the group's turn before an outside ship is asked to outrun
-      // its engines, rather than making it chase an unreachable rotating slot.
-      const b = 2 * direction * (-vx * offset.y + vy * offset.x);
-      const c = ship.speed * ship.speed - follower.maxSpeed * follower.maxSpeed;
-      const discriminant = b * b - 4 * a * c;
-      const availableRate = c > 0 || discriminant < 0 ? 0 : Math.max(0, (-b + Math.sqrt(discriminant)) / (2 * a));
-      rate = Math.min(rate, availableRate);
-    }
-    // Ease into rotation so long columns have time to steer onto their arcs.
-    // Speed limits alone allow a sudden sideways station velocity far astern.
-    if (limitAcceleration && (Math.sign(previousRate) === direction || previousRate === 0)) {
-      rate = Math.min(rate, Math.abs(previousRate) + angularAcceleration * dt);
-    }
-    return direction * rate * dt;
-  }
-
-  function getTurnRateLimit(ship, direction = 1) {
-    return Math.abs(limitRotationChange(ship, (Math.sign(direction) || 1) * ship.turnRate, 1, false));
   }
 
   function getFollowerOrder(ship) {
@@ -306,8 +239,7 @@ window.createFormationSystem = function createFormationSystem({ getShips, player
       // Finish braking and align before departure. Otherwise a ship at its slot
       // but facing away would repeatedly start behind and force another regroup.
       return { x: slot.x, y: slot.y, speed: 0,
-        rotation: stationRotation, matchingSpeed: false,
-        alignBeforeMoving: Boolean(membership.returning) };
+        rotation: stationRotation, matchingSpeed: false };
     }
     // Correct along the station's course and across it independently. Clamp
     // forward speed at zero so an astern station can catch up without a U-turn.
@@ -334,7 +266,6 @@ window.createFormationSystem = function createFormationSystem({ getShips, player
       speed: desiredSpeed > 0.01 ? Math.min(ship.maxSpeed, desiredSpeed, turnSpeed) : 0,
       rotation,
       matchingSpeed: membership.inStation,
-      alignBeforeMoving: Boolean(membership.returning),
     };
   }
 
@@ -350,5 +281,5 @@ window.createFormationSystem = function createFormationSystem({ getShips, player
 
   return { create, disband, setLeader, setSlot, returnToFormation, routeOrder,
     update, getMembership, getFollowerOrder, predictFollowerOrder, getCommandedSpeed, getSpeedOrderShips,
-    limitRotationChange, getTurnRateLimit, areStationMates, clear };
+    areStationMates, clear };
 };
