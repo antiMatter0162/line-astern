@@ -2,6 +2,7 @@
 
 registerShipType({
   id: "pennsylvania",
+  nation: "us",
   label: "Pennsylvania-Class Battleship",
   shipNames: ["Pennsylvania", "Arizona"],
   shipClass: 0,

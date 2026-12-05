@@ -2,6 +2,7 @@
 
 registerShipType({
   id: "agano",
+  nation: "japan",
   label: "Agano-Class Light Cruiser",
   shipNames: ["Agano"],
   shipClass: 2,
@@ -45,9 +46,9 @@ registerShipType({
   collisionRadius: 28,
 
   turretMounts: [
-    { type: "B", dx: 0, dy: -35, baseRotation: 0, arc: "front" },
-    { type: "A", dx: 0, dy: -25.5, baseRotation: 0, arc: "front" },
-    { type: "B", dx: 0, dy: 44.5, baseRotation: Math.PI, arc: "back" },
+    { type: "B", dx: 0, dy: -35, baseRotation: Math.PI, arc: "front" },
+    { type: "A", dx: 0, dy: -25.5, baseRotation: Math.PI, arc: "front" },
+    { type: "B", dx: 0, dy: 44.5, baseRotation: 0, arc: "back" },
   ],
   turretTraverse: Phaser.Math.DegToRad(28),
   turretReloadSeconds: 5.5,
@@ -66,9 +67,9 @@ registerShipType({
   },
   dispersionSigma: 1.8,
 
-  turretForwardAngle: -Math.PI / 2,
+  turretOriginY: 0.67,
   turretNativeSize: 270,
   barrelCount: 2,
   barrelNativeSpacing: 45,
-  barrelNativeMuzzleDy: -59.1,
+  barrelNativeMuzzleDy: 59.1,
 });

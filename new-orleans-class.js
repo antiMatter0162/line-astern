@@ -2,6 +2,7 @@
 
 registerShipType({
   id: "new-orleans",
+  nation: "us",
   label: "New Orleans-Class Cruiser",
   shipNames: ["New Orleans", "Astoria", "Minneapolis", "Tuscaloosa", "San Francisco", "Quincy", "Vincennes"],
   shipClass: 1,

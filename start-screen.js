@@ -328,6 +328,8 @@ window.createStartScreen = function createStartScreen(scene, onSelectMode, onExi
         .setDepth(depth + sprite.depth);
       shipPediaObjects.push(sprite);
     }
+    const overhang = createSuperstructureOverhang(scene, hull, stats);
+    if (overhang) shipPediaObjects.push(overhang);
     if (!panel) return;
 
     const clip = scene.make.graphics({ add: false });
@@ -363,6 +365,14 @@ window.createStartScreen = function createStartScreen(scene, onSelectMode, onExi
   }
 
   function drawShipPedia() {
+    const flag = (stats, x, y) => {
+      if (!stats.nation) return;
+      const image = scene.add.image(x, y, `flag-${stats.nation}`)
+        .setOrigin(0, 0)
+        .setDisplaySize(33, 22)
+        .setDepth(depth + 4);
+      shipPediaObjects.push(image);
+    };
     const rect = (x, y, w, h, color, layer = 1) => {
       const object = scene.add.rectangle(x, y, w, h, color).setDepth(depth + layer);
       shipPediaObjects.push(object);
@@ -404,6 +414,7 @@ window.createStartScreen = function createStartScreen(scene, onSelectMode, onExi
       for (let x = 84; x <= 612; x += 24) rect(x, 415, 1, 550, x === 348 ? 0x315260 : 0x153747);
       for (let y = 151; y <= 679; y += 24) rect(348, y, 572, 1, 0x153747);
       drawShipPreview(stats, 348, 415, Math.min(494 / stats.displayHeight, 500 / stats.displayWidth), previewPanel);
+      flag(stats, 76, 154);
 
       rect(940, 415, 560, 554, 0x0a202d).setStrokeStyle(2, 0x315260);
       label(wrapDescription(stats.label, 21), 692, 167, 4);
@@ -454,6 +465,7 @@ window.createStartScreen = function createStartScreen(scene, onSelectMode, onExi
         const cardHeight = cards.length <= 3 ? 334 : 244;
         const cardTop = y - cardHeight / 2;
         const cardBottom = y + cardHeight / 2;
+        const firstCardObject = shipPediaObjects.length;
         rect(x + 5, y + 7, 192, cardHeight, 0x040e16);
         const card = rect(x, y, 192, cardHeight, 0x153341);
         rect(x, y, 174, cardHeight - 18, 0x0b2737).setStrokeStyle(1, 0x547480);
@@ -462,13 +474,21 @@ window.createStartScreen = function createStartScreen(scene, onSelectMode, onExi
           rect(x + side * 76, cardBottom - 20, 8, 2, 0xa9bcb4);
         }
         drawShipPreview(stats, x, y - 11, Math.min((cardHeight - 70) / stats.displayHeight, 138 / stats.displayWidth));
+        flag(stats, x - 76, cardTop + 28);
         const nameplate = rect(x, cardBottom - 23, 174, 28, 0x12584f, 3).setVisible(false);
         const name = stats.shipNames[0] || stats.label;
         const nameLabel = label(name, x, cardBottom - 30, 2, 0xe8f4f5, "center").setVisible(false);
+        const cardObjects = shipPediaObjects.splice(firstCardObject);
+        cardObjects.sort((a, b) => a.depth - b.depth);
+        cardObjects.forEach((item) => item.setPosition(item.x - x, item.y - y));
+        const cardGroup = scene.add.container(x, y, cardObjects).setDepth(depth + 1);
+        shipPediaObjects.push(cardGroup);
         select(card, () => {
           inspectedShip = stats;
           refreshPage();
         }, 0x9bb3af, [nameplate, nameLabel]);
+        card.on("pointerover", () => cardGroup.setScale(1.04))
+          .on("pointerout", () => cardGroup.setScale(1));
       });
       if (pageCount > 1) {
         label(`PAGE ${shipPage + 1} / ${pageCount}`, width / 2, 735, 2, 0xc3d9df, "center");

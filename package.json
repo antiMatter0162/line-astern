@@ -29,6 +29,7 @@
       "main.js",
       "ship-types.js",
       "*-class.js",
+      "south-dakota-bb57.js",
       "assets/**/*"
     ],
     "win": {

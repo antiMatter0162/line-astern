@@ -102,7 +102,7 @@ const MAP_EDGE_TURN_INSET = 120;
 const MAP_EDGE_TURN_DISTANCE = 500;
 
 // Turret A/B mounts render at different depths
-const TURRET_DEPTH = { A: 2.6, B: 2.4 };
+const TURRET_DEPTH = { A: 2.6, B: 2.4, C: 2.4 };
 
 const TEAMS = {
   PLAYER: "player",
@@ -244,6 +244,8 @@ let speedHudTitleText = null;
 let speedHudExpanded = false;
 
 function preload() {
+  this.load.image("flag-us", "assets/US Flag.png");
+  this.load.image("flag-japan", "assets/Japan Flag.png");
   this.load.image("selection-circle", "assets/Selection-Circle.png");
   this.load.image("selection-circle-enemy", "assets/Selection-Circle-Enemy.png");
   this.load.image("waypoint", "assets/Waypoint.png");
@@ -272,8 +274,10 @@ function preload() {
 
   Object.values(SHIP_TYPES).forEach((stats) => {
     this.load.image(stats.textures.hullStationary, stats.assetPaths.hullStationary);
-    this.load.image(stats.textures.turretA, stats.assetPaths.turretA);
-    this.load.image(stats.textures.turretB, stats.assetPaths.turretB);
+    for (const type of new Set(stats.turretMounts.map((mount) => mount.type))) {
+      const key = `turret${type}`;
+      this.load.image(stats.textures[key], stats.assetPaths[key]);
+    }
     this.load.spritesheet(stats.textures.wakeMoving, stats.assetPaths.wakeMoving, {
       frameWidth: stats.wakeFrameWidth,
       frameHeight: stats.wakeFrameHeight,
@@ -282,14 +286,6 @@ function preload() {
       frameWidth: stats.wakeFrameWidth,
       frameHeight: stats.wakeFrameHeight,
     });
-  });
-  Object.values(SHIP_TYPES).forEach((stats) => {
-    this.textures.get(stats.textures.turretA).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    this.textures.get(stats.textures.turretB).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    this.textures.get(stats.textures.hullStationary).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    this.textures.get(stats.textures.wakeMoving).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    this.textures.get(stats.textures.wakeAcceleration).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    this.textures.get("explosion").setFilter(Phaser.Textures.FilterMode.NEAREST);
   });
 }
 
@@ -688,8 +684,12 @@ function create() {
   // width at every row) once, up front — sinking/submersion checks then
   // just look this up instead of re-scanning the hull texture live.
   Object.values(SHIP_TYPES).forEach((stats) => {
+    for (const key of Object.values(stats.textures)) {
+      this.textures.get(key).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
     buildHullRowProfile(this, stats);
   });
+  this.textures.get("explosion").setFilter(Phaser.Textures.FilterMode.NEAREST);
 
   // Level ship placement and per-ship AI overrides come from editable level data.
   ships = spawnLevelShips(this, CURRENT_LEVEL);
@@ -1099,6 +1099,8 @@ function update(time, delta) {
   resolveShipCollisions(dt);
   ships.forEach((ship) => {
     if (!ship.sinking) updateShipAfterMovement(ship, dt);
+    ship.superstructureOverhang?.setPosition(ship.sprite.x, ship.sprite.y)
+      .setRotation(ship.sprite.rotation);
   });
   updateCameraFocus(this.cameras.main, dt);
   updateCameraPan(this.cameras.main, cameraPanKeys, dt);
@@ -1159,6 +1161,8 @@ function createShip(scene, x, y, typeId, team = TEAMS.PLAYER, initialRotation = 
     .setVisible(false);
 
   const turrets = createTurrets(scene, x, y, stats);
+  const superstructureOverhang = createSuperstructureOverhang(scene, sprite, stats);
+  if (superstructureOverhang) worldContainer.add(superstructureOverhang);
   const cos = Math.cos(initialRotation);
   const sin = Math.sin(initialRotation);
   turrets.forEach((turret) => {
@@ -1201,6 +1205,7 @@ function createShip(scene, x, y, typeId, team = TEAMS.PLAYER, initialRotation = 
     tacticalOutlineGlow,
     wakeSprite,
     turrets,
+    superstructureOverhang,
     stats,
     shipClass: stats.shipClass,
     barrelLocalOffsets: computeBarrelLocalOffsets(stats),
@@ -1262,14 +1267,36 @@ function createShip(scene, x, y, typeId, team = TEAMS.PLAYER, initialRotation = 
   };
 }
 
-// Builds each ship's turret sprites, anchored per stats.turretMounts.
-// Each turret tracks its own local offset and a fixed base rotation
+function createSuperstructureOverhang(scene, hull, stats) {
+  const outline = stats.superstructureOverhang;
+  if (!outline) return null;
+  const key = `${stats.textures.hullStationary}-overhang`;
+  if (!scene.textures.exists(key)) {
+    const { width, height } = hull.frame;
+    const texture = scene.textures.createCanvas(key, width, height);
+    const context = texture.getContext();
+    context.beginPath();
+    context.moveTo(...outline[0]);
+    outline.slice(1).forEach(([x, y]) => context.lineTo(x, y));
+    context.closePath();
+    context.clip();
+    context.drawImage(hull.texture.getSourceImage(), 0, 0);
+    texture.refresh();
+    texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
+  }
+  return scene.add.image(hull.x, hull.y, key)
+    .setDisplaySize(hull.displayWidth, hull.displayHeight)
+    .setRotation(hull.rotation)
+    .setDepth(hull.depth + 0.7);
+}
+
+// Each turret tracks its own local offset and a fixed base rotation.
 function createTurrets(scene, shipX, shipY, stats, layer = worldContainer) {
   return stats.turretMounts.map((mount) => {
-    const textureKey = mount.type === "A" ? stats.textures.turretA : stats.textures.turretB;
+    const textureKey = stats.textures[`turret${mount.type}`];
     const sprite = scene.add.sprite(shipX, shipY, textureKey)
       .setDisplaySize(stats.turretDisplaySize, stats.turretDisplaySize)
-      .setOrigin(0.5, 0.33)   // (0,0)=top-left, (0.5,0.5)=canvas center, (1,1)=bottom-right
+      .setOrigin(0.5, stats.turretOriginY ?? 0.33)
       .setDepth(TURRET_DEPTH[mount.type])
       .setRotation(mount.baseRotation);
     layer?.add(sprite);
@@ -2430,6 +2457,7 @@ function beginSinking(ship) {
 function startSinkingAnimation(ship, scene) {
   ship.sprite.setDepth(SINKING_HULL_DEPTH);
   ship.turrets.forEach((turret) => turret.sprite.setDepth(SINKING_TURRET_DEPTH));
+  ship.superstructureOverhang?.setDepth((SINKING_TURRET_DEPTH + SINKING_WATER_OVERLAY_DEPTH) / 2);
   ship.wakeSprite.setVisible(false);
   ship.deathRotation = ship.sprite.rotation;
 
@@ -2596,6 +2624,7 @@ function updateSinking(ship, dt) {
 
 function finishSinking(ship) {
   ship.sprite.destroy();
+  ship.superstructureOverhang?.destroy();
   ship.tacticalSymbol.destroy();
   ship.tacticalOutlineGlow.destroy();
   ship.wakeSprite.destroy();
@@ -3203,6 +3232,7 @@ function setTacticalDisplay(scene, active) {
     activeWakes.forEach(({ graphics }) => graphics?.setVisible(false));
     ships.forEach((ship) => {
       ship.sprite.setVisible(false);
+      ship.superstructureOverhang?.setVisible(false);
       ship.wakeSprite.setVisible(false);
       ship.turrets.forEach(({ sprite }) => sprite.setVisible(false));
       ship.selectedRing.setVisible(false);
@@ -3229,6 +3259,7 @@ function setTacticalDisplay(scene, active) {
     ships.forEach((ship) => {
       ship.tacticalSymbol.setVisible(false);
       ship.sprite.setVisible(true);
+      ship.superstructureOverhang?.setVisible(true);
       ship.turrets.forEach(({ sprite }) => sprite.setVisible(true));
       ship.hostileRing.setVisible(ship.hostile);
       ship.selectedRing.setVisible(selectedShips.includes(ship));
@@ -4149,7 +4180,7 @@ function drawFiringArcDebug(scene) {
       worldContainer.add(outlineGraphics);
       firingArcDebugGraphics.push(outlineGraphics);
 
-      const actualFiringAngle = turret.sprite.rotation + Math.PI / 2;
+      const actualFiringAngle = turret.sprite.rotation + ship.stats.turretForwardAngle;
       const facingGraphics = scene.add.graphics().setDepth(5);
       facingGraphics.lineStyle(2, 0xffffff, 0.3);
       facingGraphics.lineBetween(
